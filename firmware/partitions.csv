@@ -1,0 +1,17 @@
+# Jukebox lives in factory. Apps are installed into the ota_N slots.
+# The bootloader hook erases otadata on power-on, which boots factory.
+# Jukebox finds slots by scanning, so sizes and count can change here.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xE000,   0x2000
+factory,  app,  factory,  0x10000,  0x180000
+slot1,    app,  ota_0,    0x190000, 0x180000
+slot2,    app,  ota_1,    0x310000, 0x180000
+slot3,    app,  ota_2,    0x490000, 0x180000
+slot4,    app,  ota_3,    0x610000, 0x180000
+slot5,    app,  ota_4,    0x790000, 0x180000
+slot6,    app,  ota_5,    0x910000, 0x180000
+slot7,    app,  ota_6,    0xA90000, 0x180000
+slot8,    app,  ota_7,    0xC10000, 0x180000
+spiffs,   data, spiffs,   0xD90000, 0x260000
+coredump, data, coredump, 0xFF0000, 0x10000
