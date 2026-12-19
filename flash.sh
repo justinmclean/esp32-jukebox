@@ -15,8 +15,8 @@ for f in "$BOOT" "$PARTS" "$APP"; do
   [ -f "$f" ] || { echo "Missing $f: run pio run in firmware/ and bootloader/build.sh"; exit 1; }
 done
 
-"$ESPTOOL" --chip esp32s3 --port "$PORT" -b 921600 erase-region 0xE000 0x2000
-"$ESPTOOL" --chip esp32s3 --port "$PORT" -b 921600 erase-region 0xFF0000 0x10000  # stale coredump
-"$ESPTOOL" --chip esp32s3 --port "$PORT" -b 921600 write-flash \
+"$ESPTOOL" --chip esp32s3 --port "$PORT" -b 921600 --after no-reset erase-region 0xE000 0x2000
+"$ESPTOOL" --chip esp32s3 --port "$PORT" -b 921600 --before no-reset --after no-reset erase-region 0xFF0000 0x10000  # stale coredump
+"$ESPTOOL" --chip esp32s3 --port "$PORT" -b 921600 --before no-reset write-flash \
   --flash-mode keep --flash-freq keep --flash-size 16MB \
   0x0 "$BOOT" 0x8000 "$PARTS" 0x10000 "$APP"
