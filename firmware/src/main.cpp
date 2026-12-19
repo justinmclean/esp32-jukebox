@@ -6,13 +6,16 @@
 //
 // The list shows installed apps (one per ota_N slot) at the top: tap to
 // run, long-press to remove. Below them are the app images on the SD card:
-// tap to install into a slot and run.
+// tap to install into a slot and run. A card file with the same name as an
+// installed app is listed only if it is a different build, marked "update":
+// tapping it replaces the installed copy.
 
 #include <M5Unified.h>
 #include <SD.h>
 #include <SPI.h>
 #include <Preferences.h>
 #include <esp_ota_ops.h>
+#include <esp_app_format.h>
 #include <vector>
 #include <algorithm>
 
@@ -31,12 +34,17 @@ struct Slot {
     const esp_partition_t *part;
     String name;       // empty if the slot is free
     uint32_t lastUse;  // higher is more recent
+    uint8_t sha[32];   // the app's build: the SHA-256 of its ELF, from its esp_app_desc_t
+    bool hasSha;
 };
 
 struct Entry {
     String label;  // what is shown
     String path;   // SD path for files
     int slot;      // slot index for installed apps, -1 for files
+    uint8_t sha[32] = {};  // a file's build, as Slot::sha
+    bool hasSha = false;
+    bool update = false;   // a different build of an installed app
 };
 
 static std::vector<Slot> slots;
@@ -81,6 +89,9 @@ static void loadSlots() {
         s.name = prefs.getString(key("n", i).c_str(), "");
         if (s.name.isEmpty()) s.name = "slot " + String(i + 1);
         s.lastUse = prefs.getUInt(key("u", i).c_str(), 0);
+        esp_app_desc_t desc;
+        s.hasSha = esp_ota_get_partition_description(s.part, &desc) == ESP_OK;
+        if (s.hasSha) memcpy(s.sha, desc.app_elf_sha256, sizeof s.sha);
     }
     prefs.remove("inst");
 }
@@ -207,7 +218,20 @@ static void scanDir(const String &dirPath, int depth) {
             if (depth > 0 && lower != "models") subdirs.push_back(full);
         } else if (lower.endsWith(".bin") && isAppImage(f)) {
             String label = full.substring(1, full.length() - 4);  // drop leading "/" and ".bin"
-            entries.push_back({label, full, -1});
+            Entry e{label, full, -1};
+            // The app's esp_app_desc_t follows the image and segment headers, at the
+            // app's start: 0 in a plain image, 0x10000 in a merged one.
+            size_t start = 0;
+            uint8_t magic[2] = {0, 0};
+            if (f.size() > 0x10000 && f.seek(0x8000) && f.read(magic, 2) == 2 && magic[0] == 0xAA && magic[1] == 0x50)
+                start = 0x10000;
+            esp_app_desc_t desc;
+            if (f.seek(start + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t)) &&
+                f.read((uint8_t *)&desc, sizeof desc) == sizeof desc && desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
+                memcpy(e.sha, desc.app_elf_sha256, sizeof e.sha);
+                e.hasSha = true;
+            }
+            entries.push_back(e);
         }
         f.close();
     }
@@ -218,10 +242,15 @@ static void scanDir(const String &dirPath, int depth) {
 static void buildList() {
     entries.clear();
     if (sdOk) scanDir("/", 2);
-    // Hide SD files that are already installed in a slot.
-    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry &e) {
+    // Hide SD files that are already installed in a slot: the same name and the same
+    // build. A different build of an installed app stays, marked as an update.
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [](Entry &e) {
         String name = e.label.substring(e.label.lastIndexOf('/') + 1);
-        for (auto &s : slots) if (s.name == name) return true;
+        for (auto &s : slots) {
+            if (s.name != name) continue;
+            if (!e.hasSha || !s.hasSha || !memcmp(e.sha, s.sha, sizeof e.sha)) return true;
+            e.update = true;
+        }
         return false;
     }), entries.end());
     std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
@@ -281,7 +310,16 @@ static void drawList(int highlight = -1) {
             list.setTextColor(C_FG);
             list.drawString(dir, 34, cy);
             list.setTextColor(C_FG);
-            list.drawString(fitIn(list, name, SCR_W - 52 - list.textWidth(dir)), 34 + list.textWidth(dir), cy);
+            int tag = 0;  // "update" at the right, for a new build of an installed app
+            if (e.update) {
+                list.setTextDatum(middle_right);
+                list.setTextColor(C_APP);
+                list.drawString("update", SCR_W - 12, cy);
+                tag = list.textWidth("update") + 8;
+                list.setTextDatum(middle_left);
+                list.setTextColor(C_FG);
+            }
+            list.drawString(fitIn(list, name, SCR_W - 52 - tag - list.textWidth(dir)), 34 + list.textWidth(dir), cy);
         }
     }
     if (entries.empty()) {
@@ -416,6 +454,9 @@ static void install(const Entry &e, int forceSlot = -1) {
     prefs.putString(key("n", si).c_str(), name);
     prefs.remove("inst");
     slots[si].name = name;
+    esp_app_desc_t desc;  // its new build, so the file it came from is hidden again
+    slots[si].hasSha = esp_ota_get_partition_description(slots[si].part, &desc) == ESP_OK;
+    if (slots[si].hasSha) memcpy(slots[si].sha, desc.app_elf_sha256, sizeof slots[si].sha);
     if (forceSlot >= 0) { touchSlot(si); return; }
     runSlot(si);
 }
@@ -493,7 +534,8 @@ static void printStatus() {
         Serial.printf("  slot %u %s 0x%06lx %luK app=%d use=%lu %s\n", (unsigned)i, slots[i].part->label,
                       (unsigned long)slots[i].part->address, (unsigned long)(slots[i].part->size / 1024),
                       slotHasApp(slots[i]), (unsigned long)slots[i].lastUse, slots[i].name.c_str());
-    for (auto &e : entries) Serial.printf("  %s %s\n", e.slot >= 0 ? "app " : "file", e.label.c_str());
+    for (auto &e : entries)
+        Serial.printf("  %s %s\n", e.slot >= 0 ? "app " : e.update ? "upd " : "file", e.label.c_str());
 }
 
 // ---------- main ----------
