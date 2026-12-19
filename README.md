@@ -6,13 +6,14 @@ A simple app launcher for the M5Stack CoreS3 and CoreS3 SE. Put app `.bin` files
 
 ## Using it
 
-Installed apps are at the top of the list in slot order, each with its slot number. Below them are the app files on the SD card.
+Installed apps are at the top of the list in slot order, each with its slot number. Below them are the SD card's folders, each with how many apps it holds, then any app files in the card's top folder.
 
 - **Tap an installed app** to run it.
 - **Long-press an installed app** to remove it and free its slot.
+- **Tap a folder** to list the apps in it. Tap **Back** at the top to return.
 - **Tap a file on the SD card** to install it and run it. It goes into an empty slot. If there are none, it replaces the app used longest ago, and the confirm screen says which.
 
-The lights in the top right show which of the eight slots hold an app. A file whose app is already installed isn't listed again.
+The lights in the top right show which of the eight slots hold an app. A file whose app is already installed isn't listed again, unless it's a different build: then it's marked "update", and so is its folder.
 
 ## Starting up
 

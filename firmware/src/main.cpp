@@ -5,10 +5,12 @@
 // counts down and boots it; tap the screen to stay here instead.
 //
 // The list shows installed apps (one per ota_N slot) at the top: tap to
-// run, long-press to remove. Below them are the app images on the SD card:
-// tap to install into a slot and run. A card file with the same name as an
-// installed app is listed only if it is a different build, marked "update":
-// tapping it replaces the installed copy.
+// run, long-press to remove. Below them are the SD card's folders, then any
+// app images in its top folder. Tap a folder to list its apps, and "Back" to
+// return. Tap an app image to install it into a slot and run it. A card file
+// with the same name as an installed app is listed only if it is a different
+// build, marked "update": tapping it replaces the installed copy. A folder
+// with an update in it is marked "update" too.
 
 #include <M5Unified.h>
 #include <SD.h>
@@ -45,10 +47,15 @@ struct Entry {
     uint8_t sha[32] = {};  // a file's build, as Slot::sha
     bool hasSha = false;
     bool update = false;   // a different build of an installed app
+    bool dir = false;      // a folder on the card: label is its path
+    bool back = false;     // the "Back" row at the top of a folder
+    int files = 0;         // for a folder: how many apps it holds
 };
 
 static std::vector<Slot> slots;
-static std::vector<Entry> entries;
+static std::vector<Entry> entries;  // installed apps, then every app file on the card
+static std::vector<Entry> view;     // the rows on screen: the top level, or one folder
+static String folder;               // the open folder, "" at the top level
 static M5Canvas list(&M5.Display);
 static Preferences prefs;
 static bool sdOk = false;
@@ -239,6 +246,36 @@ static void scanDir(const String &dirPath, int depth) {
     for (auto &d : subdirs) scanDir(d, depth - 1);  // after closing, to keep few files open
 }
 
+// The top level: installed apps, the card's top folders (each with how many apps it holds),
+// then the app files in the top folder. In a folder: "Back", then its app files.
+static void buildView() {
+    view.clear();
+    if (folder.isEmpty()) {
+        std::vector<Entry> dirs, files;
+        for (auto &e : entries) {
+            if (e.slot >= 0) { view.push_back(e); continue; }
+            int cut = e.label.indexOf('/');
+            if (cut < 0) { files.push_back(e); continue; }
+            String d = e.label.substring(0, cut);
+            auto it = std::find_if(dirs.begin(), dirs.end(), [&](const Entry &x) { return x.label == d; });
+            if (it == dirs.end()) { Entry x{d, "", -1}; x.dir = true; dirs.push_back(x); it = dirs.end() - 1; }
+            it->files++;
+            it->update |= e.update;
+        }
+        view.insert(view.end(), dirs.begin(), dirs.end());
+        view.insert(view.end(), files.begin(), files.end());
+    } else {
+        Entry b{"Back", "", -1};
+        b.back = true;
+        view.push_back(b);
+        for (auto &e : entries)
+            if (e.slot < 0 && e.label.startsWith(folder + "/")) view.push_back(e);
+    }
+    scrollY = 0;
+}
+
+static void title() { header(folder.isEmpty() ? "JUKEBOX" : ("JUKEBOX/" + folder).c_str()); }
+
 static void buildList() {
     entries.clear();
     if (sdOk) scanDir("/", 2);
@@ -263,13 +300,13 @@ static void buildList() {
     std::vector<Entry> apps;
     for (int i : order) apps.push_back({slots[i].name, "", i});
     entries.insert(entries.begin(), apps.begin(), apps.end());
-    scrollY = 0;
+    buildView();
 }
 
 // ---------- list drawing ----------
 
 static int maxScroll() {
-    int total = entries.size() * ROW_H;
+    int total = view.size() * ROW_H;
     return total > LIST_HEIGHT ? total - LIST_HEIGHT : 0;
 }
 
@@ -277,13 +314,38 @@ static void drawList(int highlight = -1) {
     list.fillSprite(C_BG);
     list.setFont(&fonts::FreeMono9pt7b);
     list.setTextDatum(middle_left);
-    for (size_t i = 0; i < entries.size(); i++) {
+    for (size_t i = 0; i < view.size(); i++) {
         int y = i * ROW_H - scrollY;
         if (y + ROW_H < 0 || y > LIST_HEIGHT) continue;
-        const Entry &e = entries[i];
+        const Entry &e = view[i];
         int cy = y + ROW_H / 2;
         bool hi = (int)i == highlight;
-        if (e.slot >= 0) {
+        if (e.back || e.dir) {
+            // A folder, or the way back out of one: a folder shape, then its name.
+            if (hi) {
+                list.fillRoundRect(3, y + 2, SCR_W - 12, ROW_H - 4, 6, C_HI);
+                list.drawRoundRect(3, y + 2, SCR_W - 12, ROW_H - 4, 6, C_FG);
+            }
+            if (e.back) {
+                list.fillTriangle(11, cy, 21, cy - 6, 21, cy + 6, C_FG);
+            } else {
+                list.fillRoundRect(9, cy - 5, 17, 12, 2, C_FG);
+                list.fillRoundRect(9, cy - 8, 8, 5, 1, C_FG);
+            }
+            list.setTextDatum(middle_left);
+            list.setTextColor(C_FG);
+            String right = e.dir ? (e.update ? String("update") : String(e.files)) : String("");
+            int tag = 0;
+            if (right.length()) {
+                list.setTextDatum(middle_right);
+                list.setTextColor(e.update ? C_APP : C_DIM);
+                list.drawString(right, SCR_W - 12, cy);
+                tag = list.textWidth(right) + 8;
+                list.setTextDatum(middle_left);
+                list.setTextColor(C_FG);
+            }
+            list.drawString(fitIn(list, e.dir ? e.label + "/" : e.label, SCR_W - 52 - tag), 34, cy);
+        } else if (e.slot >= 0) {
             // An installed app: a card with its slot number, like a jukebox selection.
             if (hi) list.fillRoundRect(3, y + 2, SCR_W - 12, ROW_H - 4, 6, C_HI);
             list.drawRoundRect(3, y + 2, SCR_W - 12, ROW_H - 4, 6, hi ? C_FG : C_HI);
@@ -303,9 +365,10 @@ static void drawList(int highlight = -1) {
                 list.drawRoundRect(3, y + 2, SCR_W - 12, ROW_H - 4, 6, C_FG);
             }
             record(list, 17, cy, 7);
-            int cut = e.label.lastIndexOf('/');
-            String dir = cut >= 0 ? e.label.substring(0, cut + 1) : "";
-            String name = e.label.substring(cut + 1);
+            String shown = folder.isEmpty() ? e.label : e.label.substring(folder.length() + 1);  // inside the open folder
+            int cut = shown.lastIndexOf('/');
+            String dir = cut >= 0 ? shown.substring(0, cut + 1) : "";
+            String name = shown.substring(cut + 1);
             list.setTextDatum(middle_left);
             list.setTextColor(C_FG);
             list.drawString(dir, 34, cy);
@@ -322,14 +385,14 @@ static void drawList(int highlight = -1) {
             list.drawString(fitIn(list, name, SCR_W - 52 - tag - list.textWidth(dir)), 34 + list.textWidth(dir), cy);
         }
     }
-    if (entries.empty()) {
+    if (view.empty()) {
         list.setTextDatum(middle_center);
         list.setTextColor(sdOk ? C_FG : C_ERR);
         list.drawString(sdOk ? "No apps on SD" : "No SD card", SCR_W / 2, LIST_HEIGHT / 2);
     }
     int ms = maxScroll();
     if (ms > 0) {
-        int barH = std::max(16, LIST_HEIGHT * LIST_HEIGHT / (int)(entries.size() * ROW_H));
+        int barH = std::max(16, LIST_HEIGHT * LIST_HEIGHT / (int)(view.size() * ROW_H));
         int barY = (LIST_HEIGHT - barH) * scrollY / ms;
         list.fillRect(SCR_W - 4, barY, 3, barH, C_DIM);
     }
@@ -565,7 +628,7 @@ void setup() {
     while (M5.Touch.getCount() > 0) { M5.update(); delay(10); }  // wait for the tap to end
 
     M5.Display.fillScreen(C_BG);
-    header("JUKEBOX");
+    title();
     list.setColorDepth(16);
     list.createSprite(SCR_W, LIST_HEIGHT);
 
@@ -598,7 +661,7 @@ void loop() {
             if (n >= 1 && n <= (int)slots.size()) prefs.remove(key("n", n - 1).c_str());
             return;
         }
-        if (line == "list") { header("JUKEBOX"); drawList(); return; }
+        if (line == "list") { title(); drawList(); return; }
         if (line == "shot") {  // the screen as RGB565 rows, for screenshot.py in the TV apps' tools
             static uint16_t row[320];
             Serial.printf("SHOT %d %d\n", SCR_W, SCR_H);
@@ -620,7 +683,7 @@ void loop() {
                 Entry e{path.substring(1, path.length() - 4), path, -1};
                 install(e, n - 1);
                 buildList();
-                header("JUKEBOX");
+                title();
                 drawList();
             }
         }
@@ -633,7 +696,7 @@ void loop() {
     M5.update();
     auto t = M5.Touch.getDetail();
     int idx = (t.y - LIST_TOP + scrollY) / ROW_H;
-    bool onRow = t.y >= LIST_TOP && idx >= 0 && idx < (int)entries.size();
+    bool onRow = t.y >= LIST_TOP && idx >= 0 && idx < (int)view.size();
 
     if (t.wasPressed()) {
         touching = true;
@@ -647,27 +710,34 @@ void loop() {
         if (dragged) {
             scrollY = std::clamp(startScroll - dy, 0, maxScroll());
             drawList();
-        } else if (!held && millis() - pressedAt > HOLD_MS && onRow && entries[idx].slot >= 0) {
+        } else if (!held && millis() - pressedAt > HOLD_MS && onRow && view[idx].slot >= 0) {
             // Long-press on an installed app: offer to remove it.
             held = true;
             drawList(idx);
-            int si = entries[idx].slot;
+            int si = view[idx].slot;
             if (confirm("Remove app", slots[si].name, "frees its slot", "Remove")) removeSlot(si);
             touching = false;
             buildList();
-            header("JUKEBOX");
+            title();
             drawList();
         }
     } else if (touching && t.wasReleased()) {
         touching = false;
         if (!dragged && !held && onRow) {
             drawList(idx);
-            const Entry e = entries[idx];
+            const Entry e = view[idx];
             Serial.printf("tap: row %d %s slot %d\n", idx, e.label.c_str(), e.slot);
+            if (e.dir || e.back) {  // open the folder, or go back out
+                folder = e.dir ? e.label : "";
+                buildView();
+                title();
+                drawList();
+                return;
+            }
             if (e.slot >= 0) runSlot(e.slot);
             else install(e);
             buildList();
-            header("JUKEBOX");
+            title();
             drawList();
         }
     }
