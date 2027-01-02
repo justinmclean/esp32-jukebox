@@ -76,6 +76,7 @@ Jukebox listens on USB serial at 115200:
 - any line not listed here prints the slots and the list;
 - `install <slot> </path/app.bin>` installs a file from the SD card into slot 1 to 8 without asking, and stays in Jukebox;
 - `forget <slot>` drops a slot's saved name, as an app clearing NVS would;
+- `name <slot> <name>` sets a slot's name, for an app written into its slot without Jukebox;
 - `splash` shows the start-up screen without starting anything, and `list` goes back to the list;
 - `shot` sends the screen as RGB565 rows, for a screenshot script.
 

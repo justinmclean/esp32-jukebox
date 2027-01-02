@@ -661,6 +661,20 @@ void loop() {
             if (n >= 1 && n <= (int)slots.size()) prefs.remove(key("n", n - 1).c_str());
             return;
         }
+        if (line.startsWith("name ")) {  // "name <slot> <name>" sets a slot's name, for apps flashed without Jukebox
+            int sp = line.indexOf(' ', 5);
+            int n = line.substring(5, sp).toInt();
+            String name = sp > 0 ? line.substring(sp + 1) : "";
+            name.trim();
+            if (n >= 1 && n <= (int)slots.size() && name.length()) {
+                prefs.putString(key("n", n - 1).c_str(), name);
+                slots[n - 1].name = name;
+                buildList();
+                title();
+                drawList();
+            }
+            return;
+        }
         if (line == "list") { title(); drawList(); return; }
         if (line == "shot") {  // the screen as RGB565 rows, for screenshot.py in the TV apps' tools
             static uint16_t row[320];
